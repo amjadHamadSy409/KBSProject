@@ -140,8 +140,8 @@ class TrainingRules(KnowledgeEngine):
     def train_translation(self):
         self.declare(Recommendation(category="InputShape", value="Variable-length sequence of word embeddings.", source_rule="DL-TRANS-001"))
         self.declare(Recommendation(category="HiddenLayers", value="Dual networks: Encoder (compresses input to Context vector) and Decoder.", source_rule="DL-TRANS-001"))
-        self.declare(Recommendation(category="Optimizer", value="Adam Optimizer.", source_rule="DL-TRANS-001"))
-        self.declare(Recommendation(category="Regularization", value="Gradient Norm Clipping (Mandatory), Dropout, Beam Search at inference.", source_rule="DL-TRANS-001"))
+        # أبقينا فقط التقنيات الخاصة جداً بالترجمة
+        self.declare(Recommendation(category="Regularization", value="Use Beam Search during inference to find the most likely sequence.", source_rule="DL-TRANS-001"))
 
     # =====================================================
     # GENERATION (GAN) TRAINING RULES
@@ -150,7 +150,8 @@ class TrainingRules(KnowledgeEngine):
     def train_gan(self):
         self.declare(Recommendation(category="InputShape", value="Dense latent vector 'z' sampled from Gaussian/Uniform prior.", source_rule="DL-GEN-001"))
         self.declare(Recommendation(category="HiddenLayers", value="Fractional-Strided Convolutions for Generator, Strided Convolutions for Discriminator. No Pooling.", source_rule="DL-GEN-001"))
-        self.declare(Recommendation(category="Optimizer", value="Adam with momentum beta1 = 0.5 (Crucial for GAN stability).", source_rule="DL-GEN-001"))
+        # أبقينا الـ Optimizer هنا لأن GAN يحتاج إعدادات شاذة جداً (beta1=0.5)
+        self.declare(Recommendation(category="Optimizer", value="Adam with momentum beta1 = 0.5 (Crucial for GAN stability to avoid mode collapse).", source_rule="DL-GEN-001"))
         self.declare(Recommendation(category="Regularization", value="Batch Normalization in G and D, One-sided Label Smoothing for D.", source_rule="DL-GEN-001"))
 
     # =====================================================
@@ -160,5 +161,48 @@ class TrainingRules(KnowledgeEngine):
     def train_timeseries(self):
         self.declare(Recommendation(category="InputShape", value="Sliding window tensor: (Batch x Timesteps x Features).", source_rule="DL-TS-001"))
         self.declare(Recommendation(category="HiddenLayers", value="1 to 3 recurrent layers to capture temporal periodicities.", source_rule="DL-TS-001"))
-        self.declare(Recommendation(category="Optimizer", value="Adam or RMSProp.", source_rule="DL-TS-001"))
-        self.declare(Recommendation(category="Regularization", value="Gradient Norm Clipping, L2 Weight Decay.", source_rule="DL-TS-001"))
+        # تم حذف الـ Optimizer والـ Regularization من هنا، 
+        # لأن قواعد الفصل السابع والثامن (Universal Rules) ستلتقط الـ LSTM/GRU وتتولى المهمة باحترافية!
+    # =====================================================
+    # CONSTRAINT: SEVERE CLASS IMBALANCE / RARE EVENTS (TRAINING)
+    # =====================================================
+    
+    # 1. For Classification Tasks (SMOTE)
+    @Rule(
+        Derived(severe_class_imbalance=True),
+        Problem(task_type=MATCH.t),
+        TEST(lambda t: t in ["binary_classification", "multiclass_classification"])
+    )
+    def handle_imbalance_training_class(self):
+        self.declare(Recommendation(
+            category="Regularization", 
+            value="⚠️ URGENT: Apply Over-sampling (e.g., SMOTE) or Class-Aware Data Augmentation before training to balance batches.", 
+            source_rule="ML_Best_Practices_Imbalance"
+        ))
+
+    # 2. For Regression & Time Series Tasks (SMOGN)
+    @Rule(
+        Derived(severe_class_imbalance=True),
+        Problem(task_type=MATCH.t),
+        TEST(lambda t: t in ["regression", "time_series_forecasting", "multimodal_regression"])
+    )
+    def handle_imbalance_training_reg(self):
+        self.declare(Recommendation(
+            category="Regularization", 
+            value="⚠️ URGENT: Apply Target-Based Resampling (e.g., SMOGN algorithm) to oversample rare extreme values, or use Anomaly Injection.", 
+            source_rule="ML_Best_Practices_Rare_Events"
+        ))
+        
+    # =====================================================
+    # CONSTRAINT: EDGE DEPLOYMENT & STRICT LATENCY
+    # =====================================================
+    @Rule(OR(Derived(strict_latency=True), Constraint(deployment_device="edge")))
+    def handle_latency_and_edge(self):
+        self.declare(Recommendation(
+            category="Diagnostics", 
+            value="⚡ DEPLOYMENT CONSTRAINT DETECTED (Edge / Low Latency):\n"
+                  "   ➤ ACTION 1: Apply Post-Training Quantization (convert FP32 weights to INT8 or FP16) to reduce model size and increase inference speed.\n"
+                  "   ➤ ACTION 2: Consider Knowledge Distillation (train a small, fast 'student' network to mimic a large, accurate 'teacher' network).\n"
+                  "   ➤ ACTION 3: If using CNNs, replace standard convolutions with Depthwise Separable Convolutions (e.g., MobileNet architecture).", 
+            source_rule="DL_Deployment_Optimization"
+        ))
